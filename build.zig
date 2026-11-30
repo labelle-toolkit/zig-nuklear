@@ -87,6 +87,13 @@ pub fn build(b: *std.Build) void {
         }),
     });
     test_step.root_module.addImport("nuklear_c", c_mod);
+    // Struct layouts as the C compiler sees them, for the layout test.
+    test_step.root_module.addConfigHeader(config);
+    test_step.root_module.addIncludePath(b.path("src"));
+    test_step.root_module.addCSourceFile(.{
+        .file = b.path("src/layout_check.c"),
+        .flags = c_flags,
+    });
     test_step.root_module.linkLibrary(lib);
 
     const run_tests = b.addRunArtifact(test_step);
