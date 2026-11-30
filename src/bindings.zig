@@ -44,11 +44,11 @@ pub const Context = extern struct {
         }
 
         pub fn key(in: Input, k: Key, pressed: bool) void {
-            c.nk_input_key(in.ctx, @intFromEnum(k), pressed);
+            c.nk_input_key(in.ctx, @backingInt(k), pressed);
         }
 
         pub fn button(in: Input, b: Button, x: u31, y: u31, pressed: bool) void {
-            c.nk_input_button(in.ctx, @intFromEnum(b), x, y, pressed);
+            c.nk_input_button(in.ctx, @backingInt(b), x, y, pressed);
         }
 
         pub fn scroll(in: Input, val: Vec2) void {
@@ -60,7 +60,7 @@ pub const Context = extern struct {
         }
 
         pub fn glyph(in: Input, g: [c.NK_UTF_SIZE]u8) void {
-            c.nk_input_glyph(in.ctx, g);
+            c.nk_input_glyph(in.ctx, &g);
         }
 
         pub fn unicode(in: Input, codepoint: u21) void {
@@ -162,7 +162,7 @@ pub const FontAtlas = extern struct {
     pub fn bake(atlas: *FontAtlas, comptime format: Format) struct { []const format.Pixel(), u31, u31 } {
         var width: c_int = undefined;
         var height: c_int = undefined;
-        const data = c.nk_font_atlas_bake(&atlas.c, &width, &height, @intFromEnum(format));
+        const data = c.nk_font_atlas_bake(&atlas.c, &width, &height, @backingInt(format));
 
         const uwidth: u31 = @intCast(width);
         const uheight: u31 = @intCast(height);
@@ -210,7 +210,7 @@ pub const Buffer = struct {
         return buf.c.size;
     }
 
-    pub fn memory(buf: *const Buffer, comptime T: type) []T {
+    pub fn memory(buf: *Buffer, comptime T: type) []T {
         const ptr: [*]align(@alignOf(T)) u8 = @ptrCast(@alignCast(c.nk_buffer_memory(&buf.c)));
         return std.mem.bytesAsSlice(T, ptr[0..buf.size()]);
     }
