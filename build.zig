@@ -1,4 +1,5 @@
 const std = @import("std");
+const Translator = @import("translate_c").Translator;
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
@@ -44,10 +45,29 @@ pub fn build(b: *std.Build) void {
     lib.root_module.addIncludePath(b.path("src"));
     lib.root_module.addCSourceFile(.{
         .file = b.path("src/nuklear.c"),
-        .flags = &.{ "-std=c11", "-Wall", "-Werror", "-Wno-unused-function" },
+        .flags = c_flags,
     });
     if (link_libc) lib.root_module.link_libc = true;
     b.installArtifact(lib);
+
+    // Zig declarations for the C API. Zig 0.17 removed `@cImport`, so the
+    // header is translated by the `translate_c` package and imported by
+    // `src/bindings.zig` as `nuklear_c`.
+    //
+    // A translation does not inherit the include paths or macros of the
+    // module that imports it. It is given the SAME config header as the C
+    // compilation above: Nuklear's struct layouts depend on the `NK_*`
+    // macros, so the two must never be configured separately.
+    const translated: Translator = .init(b.dependency("translate_c", .{}), .{
+        .name = "nuklear_c",
+        .c_source_file = b.path("src/nuklear.h"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = link_libc,
+    });
+    translated.addConfigHeader(config);
+    translated.addIncludePath(b.path("src"));
+    const c_mod = translated.mod;
 
     // Create module for external use
     const mod = b.addModule("nuklear", .{
@@ -55,8 +75,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
-    mod.addConfigHeader(config);
-    mod.addIncludePath(b.path("src"));
+    mod.addImport("nuklear_c", c_mod);
     mod.linkLibrary(lib);
 
     // Tests
@@ -67,14 +86,15 @@ pub fn build(b: *std.Build) void {
             .optimize = optimize,
         }),
     });
-    test_step.root_module.addConfigHeader(config);
-    test_step.root_module.addIncludePath(b.path("src"));
+    test_step.root_module.addImport("nuklear_c", c_mod);
     test_step.root_module.linkLibrary(lib);
 
     const run_tests = b.addRunArtifact(test_step);
     const test_step_cmd = b.step("test", "Run tests");
     test_step_cmd.dependOn(&run_tests.step);
 }
+
+const c_flags: []const []const u8 = &.{ "-std=c11", "-Wall", "-Werror", "-Wno-unused-function" };
 
 // Returns ?void rather than bool because ConfigHeader is silly
 fn boolOption(b: *std.Build, name: []const u8, desc: []const u8) ?void {

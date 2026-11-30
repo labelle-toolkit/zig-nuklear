@@ -346,7 +346,5 @@ pub const feature = struct {
 };
 
 const std = @import("std");
-pub const c = @cImport({
-    @cInclude("nuklear.h");
-});
+pub const c = @import("nuklear_c");
 pub const mach = @import("mach.zig");
