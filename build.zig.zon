@@ -1,7 +1,7 @@
 .{
     .fingerprint = 0xee9396e627d45c4,
     .name = .nuklear,
-    .version = "0.1.0",
+    .version = "0.2.0",
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         // `@cImport` replacement (Zig 0.17): translates `src/nuklear.h`.
