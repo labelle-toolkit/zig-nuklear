@@ -44,11 +44,11 @@ pub const Context = extern struct {
         }
 
         pub fn key(in: Input, k: Key, pressed: bool) void {
-            c.nk_input_key(in.ctx, @intFromEnum(k), pressed);
+            c.nk_input_key(in.ctx, @backingInt(k), pressed);
         }
 
         pub fn button(in: Input, b: Button, x: u31, y: u31, pressed: bool) void {
-            c.nk_input_button(in.ctx, @intFromEnum(b), x, y, pressed);
+            c.nk_input_button(in.ctx, @backingInt(b), x, y, pressed);
         }
 
         pub fn scroll(in: Input, val: Vec2) void {
@@ -60,7 +60,7 @@ pub const Context = extern struct {
         }
 
         pub fn glyph(in: Input, g: [c.NK_UTF_SIZE]u8) void {
-            c.nk_input_glyph(in.ctx, g);
+            c.nk_input_glyph(in.ctx, &g);
         }
 
         pub fn unicode(in: Input, codepoint: u21) void {
@@ -162,7 +162,7 @@ pub const FontAtlas = extern struct {
     pub fn bake(atlas: *FontAtlas, comptime format: Format) struct { []const format.Pixel(), u31, u31 } {
         var width: c_int = undefined;
         var height: c_int = undefined;
-        const data = c.nk_font_atlas_bake(&atlas.c, &width, &height, @intFromEnum(format));
+        const data = c.nk_font_atlas_bake(&atlas.c, &width, &height, @backingInt(format));
 
         const uwidth: u31 = @intCast(width);
         const uheight: u31 = @intCast(height);
@@ -210,7 +210,7 @@ pub const Buffer = struct {
         return buf.c.size;
     }
 
-    pub fn memory(buf: *const Buffer, comptime T: type) []T {
+    pub fn memory(buf: *Buffer, comptime T: type) []T {
         const ptr: [*]align(@alignOf(T)) u8 = @ptrCast(@alignCast(c.nk_buffer_memory(&buf.c)));
         return std.mem.bytesAsSlice(T, ptr[0..buf.size()]);
     }
@@ -346,7 +346,158 @@ pub const feature = struct {
 };
 
 const std = @import("std");
-pub const c = @cImport({
-    @cInclude("nuklear.h");
-});
+pub const c = @import("nuklear_c");
 pub const mach = @import("mach.zig");
+
+// The wrappers above are only analysed when something references them, so a
+// declaration the header translation no longer provides, or provides with a
+// different type, would go unnoticed without these tests.
+
+/// `@sizeOf`/`@alignOf` of the structs embedded by value in the wrappers, as
+/// the C compiler sees them (`src/layout_check.c`, linked into the tests only).
+const c_layout = struct {
+    extern const zig_nuklear_sizeof_context: usize;
+    extern const zig_nuklear_alignof_context: usize;
+    extern const zig_nuklear_sizeof_buffer: usize;
+    extern const zig_nuklear_sizeof_user_font: usize;
+    extern const zig_nuklear_sizeof_convert_config: usize;
+    extern const zig_nuklear_sizeof_font_atlas: usize;
+    extern const zig_nuklear_sizeof_font: usize;
+    extern const zig_nuklear_sizeof_draw_command: usize;
+    extern const zig_nuklear_offsetof_context_memory: usize;
+};
+
+test "translated struct layouts match the C compilation" {
+    // Nuklear's layouts depend on the `NK_*` configuration macros. The header
+    // translation and the C implementation are configured from one config
+    // header; this catches them drifting apart.
+    try std.testing.expectEqual(c_layout.zig_nuklear_sizeof_context, @sizeOf(c.nk_context));
+    try std.testing.expectEqual(c_layout.zig_nuklear_alignof_context, @alignOf(c.nk_context));
+    try std.testing.expectEqual(c_layout.zig_nuklear_offsetof_context_memory, @offsetOf(c.nk_context, "memory"));
+    try std.testing.expectEqual(c_layout.zig_nuklear_sizeof_buffer, @sizeOf(c.nk_buffer));
+    try std.testing.expectEqual(c_layout.zig_nuklear_sizeof_user_font, @sizeOf(c.nk_user_font));
+    try std.testing.expectEqual(c_layout.zig_nuklear_sizeof_convert_config, @sizeOf(c.nk_convert_config));
+    if (feature.font_baking) {
+        try std.testing.expectEqual(c_layout.zig_nuklear_sizeof_font_atlas, @sizeOf(c.nk_font_atlas));
+        try std.testing.expectEqual(c_layout.zig_nuklear_sizeof_font, @sizeOf(c.nk_font));
+    }
+    if (feature.vertex_backend) {
+        try std.testing.expectEqual(c_layout.zig_nuklear_sizeof_draw_command, @sizeOf(c.nk_draw_command));
+    }
+}
+
+test "wrapper enums and flags agree with the header" {
+    try std.testing.expectEqual(@as(c.nk_flags, c.NK_WINDOW_NO_INPUT), @as(c.nk_flags, @bitCast(Context.Window.Flags{ .no_input = true })));
+    try std.testing.expectEqual(@as(c.nk_flags, c.NK_WINDOW_BORDER | c.NK_WINDOW_TITLE), @as(c.nk_flags, @bitCast(Context.Window.Flags{ .border = true, .title = true })));
+    try std.testing.expectEqual(@as(c.nk_keys, c.NK_KEY_SCROLL_UP), @backingInt(Key.scroll_up));
+    try std.testing.expectEqual(@as(c.nk_buttons, c.NK_BUTTON_DOUBLE), @backingInt(Button.double));
+    try std.testing.expectEqual(@as(usize, 4), @as(usize, c.NK_UTF_SIZE));
+}
+
+test "feature flags follow the build options" {
+    // The config header always defines these three, so a translation that
+    // dropped object-like macros with an empty body would fail here rather
+    // than silently report every feature as disabled.
+    try std.testing.expect(@hasDecl(c, "NK_INCLUDE_FIXED_TYPES"));
+    try std.testing.expect(@hasDecl(c, "NK_INCLUDE_STANDARD_VARARGS"));
+    try std.testing.expect(@hasDecl(c, "NK_INCLUDE_STANDARD_BOOL"));
+    try std.testing.expectEqual(bool, c.nk_bool);
+
+    // Declarations that only exist when the feature is compiled in.
+    try std.testing.expectEqual(feature.default_allocator, @hasDecl(c, "nk_init_default"));
+    try std.testing.expectEqual(feature.vertex_backend, @hasDecl(c, "nk_convert"));
+    try std.testing.expectEqual(feature.font_baking, @hasDecl(c, "nk_font_atlas_bake"));
+    try std.testing.expectEqual(feature.default_font, @hasDecl(c, "nk_font_atlas_add_default"));
+    try std.testing.expectEqual(feature.draw_index_32bit, feature.vertex_backend and @sizeOf(c.nk_draw_index) == 4);
+}
+
+test "a frame runs through every wrapped call" {
+    // Needs `-Dlink_libc -Dfont_baking -Ddefault_font -Dvertex_backend`.
+    if (!(feature.default_allocator and feature.font_baking and feature.default_font and feature.vertex_backend)) {
+        return error.SkipZigTest;
+    }
+
+    var atlas: FontAtlas = .initDefault();
+    defer atlas.clear();
+    atlas.begin();
+    const font = atlas.addDefault(13, null);
+    const pixels, const width, const height = atlas.bake(.rgba32);
+    try std.testing.expect(width > 0 and height > 0);
+    try std.testing.expectEqual(@as(usize, width) * height, pixels.len);
+    const alpha, _, _ = atlas.bake(.alpha8);
+    try std.testing.expect(alpha.len > 0);
+    var null_tex: NullTexture = undefined;
+    atlas.end(.{ .id = 1 }, &null_tex);
+
+    var ctx: Context = .initDefault(font.handle());
+    defer ctx.free();
+
+    const in = ctx.input();
+    in.motion(20, 40);
+    in.key(.shift, true);
+    in.key(.shift, false);
+    in.button(.left, 20, 40, true);
+    in.scroll(.{ .x = 0, .y = 1 });
+    in.char('a');
+    in.glyph("\xc3\xa9\x00\x00".*);
+    in.unicode(0xe9);
+    in.end();
+    try std.testing.expectEqual(@as(f32, 20), ctx.c.input.mouse.pos.x);
+    try std.testing.expectEqual(@as(f32, 40), ctx.c.input.mouse.pos.y);
+    // 'a' (1 byte) + two 2-byte encodings of U+00E9
+    try std.testing.expectEqual(@as(c_int, 5), ctx.c.input.keyboard.text_len);
+
+    const win = ctx.begin("test", .{ .x = 0, .y = 0, .w = 200, .h = 200 }, .{ .border = true, .title = true }) orelse
+        return error.WindowNotVisible;
+    win.layoutRowDynamic(30, 1);
+    win.layoutRowStatic(30, 80, 1);
+    _ = win.buttonText("button");
+    win.end();
+
+    var cmds: Buffer = .initDefault();
+    defer cmds.free();
+    var verts: Buffer = .initDefault();
+    defer verts.free();
+    var elems: Buffer = .initDefault();
+    defer elems.free();
+
+    const Vertex = extern struct { pos: [2]f32, uv: [2]f32, col: [4]u8 };
+    const layout = [_]vertex.LayoutElement{
+        .{ .attribute = c.NK_VERTEX_POSITION, .format = c.NK_FORMAT_FLOAT, .offset = @offsetOf(Vertex, "pos") },
+        .{ .attribute = c.NK_VERTEX_TEXCOORD, .format = c.NK_FORMAT_FLOAT, .offset = @offsetOf(Vertex, "uv") },
+        .{ .attribute = c.NK_VERTEX_COLOR, .format = c.NK_FORMAT_R8G8B8A8, .offset = @offsetOf(Vertex, "col") },
+        vertex.layout_end,
+    };
+    const cfg: vertex.ConvertConfig = .{
+        .global_alpha = 1,
+        .line_AA = c.NK_ANTI_ALIASING_ON,
+        .shape_AA = c.NK_ANTI_ALIASING_ON,
+        .circle_segment_count = 22,
+        .arc_segment_count = 22,
+        .curve_segment_count = 22,
+        .tex_null = null_tex,
+        .vertex_layout = &layout,
+        .vertex_size = @sizeOf(Vertex),
+        .vertex_alignment = @alignOf(Vertex),
+    };
+    try vertex.convert(&ctx, &cmds, &verts, &elems, &cfg);
+
+    var elem_count: usize = 0;
+    var it = vertex.iterator(&ctx, &cmds);
+    while (it.next()) |cmd| elem_count += cmd.elem_count;
+    try std.testing.expect(elem_count > 0);
+    // `Buffer.size` is the capacity (`nk_buffer.size`), so `memory` covers the
+    // whole allocation; `allocated` is what `convert` actually wrote.
+    try std.testing.expectEqual(elem_count * @sizeOf(c.nk_draw_index), elems.c.allocated);
+    const vertex_count = @divExact(verts.c.allocated, @sizeOf(Vertex));
+    try std.testing.expect(vertex_count > 0);
+    try std.testing.expect(verts.memory(u8).len >= verts.c.allocated);
+    const elem_bytes = elems.memoryConst(u8)[0..elems.c.allocated];
+    const indices: []align(1) const c.nk_draw_index = std.mem.bytesAsSlice(c.nk_draw_index, elem_bytes);
+    for (indices) |i| try std.testing.expect(i < vertex_count);
+
+    cmds.clear();
+    verts.clear();
+    elems.clear();
+    ctx.clear();
+}

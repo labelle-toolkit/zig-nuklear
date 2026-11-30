@@ -31,7 +31,7 @@ pub fn build(b: *std.Build) !void {
         },
         .mach_mod = mach_dep.module("mach"),
     });
-    if (b.args) |args| app.run.addArgs(args);
+    app.run.addPassthruArgs();
     b.step("run", "Run the example").dependOn(&app.run.step);
 }
 
